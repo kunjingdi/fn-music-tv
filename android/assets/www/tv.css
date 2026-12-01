@@ -83,6 +83,10 @@ button{font-family:inherit;color:inherit;background:none;border:0;outline:0;curs
   border:1px solid var(--stroke); border-radius:999px; padding:5px 16px;
 }
 .chip.playing{color:var(--accent); border-color:var(--accent)}
+/* 1.2.3：顶栏多一枚「现在连的是哪台」。
+   局域网里同时跑着两台 Docker（一台 6 首、一台 1614 首）时，
+   没有这个标签根本分不清自己进的是谁家的曲库。 */
+#src-chip{font-size:17px;opacity:.8;letter-spacing:0;max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .grow{flex:1}
 .clock{font-size:26px;font-weight:700;color:var(--dim);font-variant-numeric:tabular-nums;letter-spacing:.04em}
 
@@ -337,8 +341,11 @@ kbd{
 }
 .lib-scroll::-webkit-scrollbar{display:none}
 .lib-grid{display:grid;grid-gap:18px 22px}
-.lib-grid.cols3{grid-template-columns:repeat(3,1fr)}
-.lib-grid.cols4{grid-template-columns:repeat(4,1fr)}
+/* minmax(0,1fr) 不能写成 1fr：1fr 的最小宽度是内容宽度，
+   长歌名会把每列撑宽，3 列的总宽超出容器后被 overflow-x:hidden 裁掉，
+   屏上就只剩两列、右边整条看不见。这里必须锁 0 兜底。 */
+.lib-grid.cols3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.lib-grid.cols4{grid-template-columns:repeat(4,minmax(0,1fr))}
 
 /* 单行卡片（歌曲 / 收藏） */
 .card{
@@ -411,7 +418,9 @@ kbd{
 }
 .mrow .v .opt.on{background:var(--accent);border-color:var(--accent);color:var(--accent-txt)}
 .mrow .arrow{font-size:30px;color:var(--faint);margin-left:16px}
-.mrow.focus{border-color:var(--accent);background:var(--card-2);transform:translateX(8px)}
+.mrow.focus{border-color:var(--accent);background:var(--card-2);box-shadow:inset 8px 0 0 var(--accent)}
+/* 1.3.1：不再 translateX(8px)。整行横移会让 1920×1080 的舞台整帧重绘，
+   投影仪是软件渲染，每按一下方向键都要多花几十毫秒 —— 手感就是「按了没反应」。 */
 .mrow.focus .k{color:var(--txt)}
 
 /* ---------------- 登录 ---------------- */
@@ -448,11 +457,63 @@ kbd{
 }
 .fld .val:empty:before{content:"未填写";color:var(--faint);font-weight:500}
 .fld.act{justify-content:center;background:var(--accent);border-color:var(--accent);margin-top:26px}
+/* 1.3.0：「记住密码」那一行矮一点——登录卡片高度有限（1080 里要塞下 6 行），
+   矮 18px 刚好不把「进入」挤出屏幕 */
+.fld.remember-fld{height:74px;margin-bottom:12px}
+.fld.remember-fld .val{color:var(--dim);font-size:25px}
+.fld.remember-fld .val.ok{color:var(--accent)}
 .fld.act .val{flex:none;color:var(--accent-txt);font-size:29px;font-weight:800;letter-spacing:.06em}
-.fld.focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(255,255,255,.10), 0 14px 34px rgba(0,0,0,.5);transform:translateY(-2px)}
-.fld.act.focus{box-shadow:0 0 0 5px rgba(255,255,255,.24), 0 16px 34px rgba(0,0,0,.5)}
+/* —— 1.3.1：焦点框的三条铁律 ——
+   ① 只用实心描边（box-shadow 不带模糊）。投影仪跑的是 LAYER_TYPE_SOFTWARE，
+      34px 模糊阴影全靠 CPU 算，每按一次方向键就重算一遍，那就是「反应慢」。
+   ② 不再 translateY(-2px)。整张 1920×1080 的舞台在做 0.5 倍缩放，
+      一个位移就等于让整帧重新栅格化。
+   ③ 描边要够粗。设备是 960×540，3px 到屏上只有 1.5px，
+      跟没画一样 —— 这就是「只有那个黑框」的来源。 */
+.fld.focus{border-color:var(--accent);box-shadow:0 0 0 4px var(--accent)}
+.fld.act.focus{box-shadow:0 0 0 5px #fff}
 .err{height:34px;line-height:34px;color:#ff7b8a;font-size:22px;margin-top:8px}
 .login-tip{font-size:20px;color:var(--faint);margin-top:10px}
+
+/* —— 1.2.3：Docker 扫描结果列表 ——
+   原来只有一行「按 OK 换一台」，电视上根本不知道自己略过了几台。
+   现在扫到几台就铺几行，一行一台，最后一枚永远是「重新扫描」。 */
+.docker-list{display:flex;flex-direction:column;gap:9px;margin:-6px 0 14px}
+.docker-list:empty{display:none}
+.fld.drow{
+  height:68px;padding:0 24px;margin-bottom:0;border-width:2px;
+  display:flex;align-items:center;justify-content:space-between;
+}
+.fld.drow .k{
+  font-size:24px;font-weight:800;letter-spacing:.02em;color:var(--fg);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.fld.drow .v{
+  flex:none;max-width:54%;font-size:19px;font-weight:600;color:var(--dim);
+  text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+/* 1.3.1：当前连的那台改用「左侧色条 + ★」标，不再把整行文字染成 accent。
+   粗野皮肤的 accent 是 #ffd60a，黄字打在黄底（选中时）或白底（没选中时）上
+   都直接消失 —— 用户看到的是「这一行怎么什么都没写」。 */
+.fld.drow.on{border-color:var(--accent);box-shadow:inset 8px 0 0 var(--accent)}
+.fld.drow.on .k{color:var(--fg)}
+.fld.drow.bad{border-color:#ff7b8a}
+.fld.drow.bad .v{color:#ff7b8a}
+.fld.drow.rescan .k{color:var(--dim);font-weight:600}
+.fld.drow.focus{box-shadow:0 0 0 3px var(--accent)}
+/* 又选中又是当前那台：描边和色条都要，别互相盖掉 */
+.fld.drow.on.focus{box-shadow:0 0 0 4px var(--accent), inset 8px 0 0 var(--accent)}
+
+/* —— 登录页：数据源切换（飞牛 / Docker）—— */
+.fld.src-fld .val{display:flex;gap:14px}
+.src-opt{
+  padding:10px 26px;border-radius:10px;font-size:25px;font-weight:700;
+  color:var(--dim);border:2px solid transparent;transition:all .18s;
+}
+.src-opt.on{color:var(--accent-txt);background:var(--accent);border-color:var(--accent)}
+.fld.src-fld.focus .src-opt:not(.on){border-color:var(--faint)}
+#v-docker{font-size:24px}
+#v-docker.ok{color:var(--accent)}
 
 /* ---------------- 屏幕键盘 ---------------- */
 .modal{
@@ -511,8 +572,11 @@ kbd{
 #hud .hnum{font-size:24px;font-weight:800;margin-left:18px;min-width:76px;text-align:right}
 #hud .hico{font-size:24px;margin-right:16px}
 
+/* 1.3.1：提示条从 bottom:250 挪到 118。
+   250 的位置刚好压在设置页中间那几行上 —— 提示一弹出来就把光标那一行盖住，
+   用户看着就是「按了没反应」。挪到底部提示栏上方，不再挡焦点。 */
 #toast{
-  position:absolute;left:50%;bottom:250px;transform:translateX(-50%);
+  position:absolute;left:50%;bottom:118px;transform:translateX(-50%);
   padding:16px 34px;border-radius:999px;font-size:24px;font-weight:700;
   background:rgba(8,12,20,.92);border:2px solid var(--stroke-2);
   opacity:0;transition:opacity .25s;pointer-events:none;z-index:60;
@@ -911,16 +975,32 @@ body.skin-pixel .pu-title{font-size:26px;letter-spacing:.06em}
 body.skin-pixel .pu-artist{letter-spacing:.14em}
 body.skin-pixel .punit{box-shadow:10px 10px 0 #33332a, inset 0 0 0 3px #efecdc}
 
-/* 登录按钮：body.skin-brutal .fld 特异性压过了 .fld.act，得单独提一条 */
-body.skin-brutal .fld.act{background:#ffd60a;border-color:#111}
+/* —— 1.3.1：登录页那几行，焦点必须一眼看见 ——
+   原来这里只有 `box-shadow:0 0 0 4px #111` 一圈黑描边，而
+   `body.skin-brutal .fld{border:3px solid #111}` 的特异性又压过了
+   `.fld.focus{border-color:var(--accent)}`，于是被选中的那一行
+   跟没被选中长得一模一样：白底黑框 —— 用户原话「到哪一行只有那个黑框」。
+   现在跟这个皮肤里别处（设置行、曲库卡片、键盘按键）统一：选中 = 黄底。
+   而「进入」按钮本来就是黄底，选中时改绿底 + 粗黑圈，免得选没选中一个样。 */
+body.skin-brutal .fld.act{background:#1fdd7a;border-color:#111}
 body.skin-brutal .fld.act .val{color:#0a0a0a}
-body.skin-brutal .fld.focus{box-shadow:0 0 0 4px #111}
-body.skin-neumorph .fld.act{background:#5a7ad6;border-color:#5a7ad6}
-
-/* 登录按钮：body.skin-brutal .fld 特异性压过了 .fld.act，得单独提一条 */
-body.skin-brutal .fld.act{background:#ffd60a;border-color:#111}
-body.skin-brutal .fld.act .val{color:#0a0a0a}
-body.skin-brutal .fld.focus{box-shadow:0 0 0 4px #111}
+body.skin-brutal .fld.act.focus{background:#1fdd7a;box-shadow:0 0 0 5px #111}
+body.skin-brutal .fld.focus{background:#ffd60a;border-color:#111;box-shadow:0 0 0 4px #111}
+body.skin-brutal .fld.focus label{color:#0a0a0a}
+body.skin-brutal .fld.focus .val{color:#0a0a0a}
+/* 粗野皮肤里 accent 就是黄色，凡是「拿 accent 当文字色」的地方在白底/黄底
+   上都等于没写。这几个位置单独压成能读的颜色。 */
+body.skin-brutal .fld.drow.on{border-color:#111;box-shadow:inset 8px 0 0 #1fdd7a}
+body.skin-brutal .fld.drow.on .k{color:#0a0a0a}
+body.skin-brutal .fld.drow.on.focus{box-shadow:0 0 0 4px #111, inset 8px 0 0 #1fdd7a}
+body.skin-brutal .fld.remember-fld .val.ok{color:#0a6b34}
+body.skin-brutal #v-docker.ok{color:#0a6b34}
+body.skin-brutal .card.playing .t{color:#0a0a0a;text-decoration:underline}
+/* 密码框里的「已记住」提示本来是灰的，黄底上得压成黑的才看得清 */
+body.skin-brutal .fld.focus .val:empty:before{color:#3a3529}
+body.skin-brutal .fld.focus .src-opt:not(.on){color:#0a0a0a;border-color:#111;background:#fff}
+/* 黄底上还得分得清哪个是选中的：选中的绿底 + 粗黑圈，没选中的白底 */
+body.skin-brutal .fld.src-fld.focus .src-opt.on{background:#1fdd7a;outline:3px solid #111;outline-offset:-3px}
 body.skin-neumorph .fld.act{background:#5a7ad6;border-color:#5a7ad6}
 
 /* ==========================================================================
@@ -954,3 +1034,77 @@ body.skin-pixel .pu-stage{border-radius:0}
 /* 玻璃 / 灯箱：深底上歌词压一点亮 */
 body.skin-glass .ly-line{opacity:.50}
 body.skin-lumen .ly-line{opacity:.50}
+
+/* ==========================================================================
+   搜索页：左键盘 / 右实时结果
+   --------------------------------------------------------------------------
+   为什么不用登录那个三层小键盘：那个是为「输一次地址就不再用」设计的，
+   一屏只有 10 个字母，选歌时要连按七八下才到目标字母，手感很糟。
+   搜索是高频操作，所以单独做一屏 26 个大写字母铺满左半屏，
+   右边一半永远在显示结果 —— 按一个字母立刻出结果，不用按确认。
+   ========================================================================== */
+#p-search{flex-direction:column}
+
+#p-search .topbar{gap:26px}
+#p-search .brand{flex:none}
+
+/* 搜索框：放在顶栏里，字号大，离三米也看得清 */
+.s-box{
+  flex:0 1 640px; min-width:360px; height:58px;
+  display:flex; align-items:center; padding:0 20px;
+  background:var(--card); border:2px solid var(--stroke); border-radius:6px;
+}
+.s-box.focus{border-color:var(--accent); box-shadow:0 0 0 3px rgba(255,224,102,.28)}
+.s-ph{font-size:24px; color:var(--faint)}
+.s-text{font-size:32px; font-weight:800; letter-spacing:8px; color:var(--accent); font-family:var(--mono)}
+.s-caret{width:3px; height:34px; margin-left:3px; background:var(--accent); animation:s-blink 1s steps(1) infinite}
+@keyframes s-blink{50%{opacity:0}}
+.s-box .s-ph.off{display:none}
+
+/* 歌手 / 歌曲名 */
+.s-modes{display:flex; gap:12px; flex:none}
+.s-modes .s-opt{
+  font-size:22px; font-weight:700; padding:10px 22px; border-radius:5px;
+  border:2px solid var(--stroke); color:var(--dim);
+}
+.s-modes .s-opt.on{background:var(--accent); color:var(--accent-txt); border-color:var(--accent)}
+.s-modes .s-opt.focus{box-shadow:0 0 0 4px rgba(255,224,102,.34); border-color:var(--accent)}
+
+/* 左右分栏 */
+.s-body{flex:1; display:flex; gap:24px; padding:20px 44px 6px; min-height:0}
+.s-left{flex:0 0 50%; display:flex; flex-direction:column; min-width:0}
+.s-right{flex:1; min-width:0; display:flex; flex-direction:column;
+  border-left:1px solid var(--stroke); padding-left:26px}
+
+/* 键盘：8 列 4 行，A-Z 大写铺满 */
+.s-keys{display:grid; grid-template-columns:repeat(8,1fr); grid-gap:11px; align-content:start}
+.s-key{
+  height:76px; display:flex; align-items:center; justify-content:center;
+  font-size:32px; font-weight:800; font-family:var(--mono);
+  background:var(--card); border:2px solid var(--stroke); border-radius:6px;
+  color:var(--txt);
+}
+.s-key.fn{font-size:21px; font-family:var(--font); letter-spacing:.05em}
+.s-key.w2{grid-column:span 2}
+.s-key.w3{grid-column:span 3}
+.s-key.focus{
+  background:var(--accent); color:var(--accent-txt); border-color:var(--accent);
+  box-shadow:0 0 0 4px rgba(255,224,102,.32);
+}
+
+/* 右侧结果 */
+.s-res{flex:1; overflow:hidden}
+.s-row{
+  height:74px; display:flex; align-items:center; gap:16px;
+  padding:0 18px; border-radius:6px; margin-bottom:7px;
+  background:var(--card);
+}
+.s-row .n{width:34px; flex:none; text-align:right; font-size:18px; color:var(--faint); font-family:var(--mono)}
+.s-row .col{flex:1; min-width:0}
+.s-row .t{font-size:25px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.s-row .a{font-size:18px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px}
+.s-row.focus{background:var(--accent); color:var(--accent-txt)}
+.s-row.focus .a,.s-row.focus .n{color:rgba(0,0,0,.62)}
+
+.s-tip{font-size:21px; color:var(--faint); padding:26px 18px; line-height:1.8}
+.s-tip b{color:var(--accent)}

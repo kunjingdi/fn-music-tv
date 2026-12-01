@@ -14,12 +14,14 @@ build/
 
 # 私有配置（签名常量，只保留 .example.json）
 android/assets/fn_config.json
+android/fn_config.share.json
 
 # 备份与临时
 _备份/
 _patch_*.py
 *.log
 *.bak
+*.bak_*
 
 # 编辑器/系统
 .vscode/
@@ -27,3 +29,6 @@ _patch_*.py
 .DS_Store
 Thumbs.db
 .workbuddy/
+
+# 开发期重渲染的临时截图
+shots_clean/

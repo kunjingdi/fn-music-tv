@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
-<title>飞牛音乐 · TV</title>
+<title>咔一下子音乐 · TV</title>
 <link rel="stylesheet" href="tv.css"/>
 <style>
 /* 诊断浮层：故意不依赖 tv.css，哪怕主样式整块挂了也能看见字。
@@ -32,8 +32,13 @@
     send(t);
   };
   window.addEventListener('error', function (e) {
-    if (e && e.target && e.target.tagName) {
-      send('资源加载失败 ' + e.target.tagName + ' ' + (e.target.src || e.target.href || ''));
+    if (!e || !e.target || !e.target.tagName) return;
+    var tag = String(e.target.tagName).toUpperCase();
+    // 图片取不到是正常容错（卡片本来就有 ♪ 占位），不该当错误上报。
+    // 曲库一屏几十张封面，全上报会把诊断面板刷满、盖住界面。
+    if (tag === 'IMG') return;
+    if (tag === 'SCRIPT' || tag === 'LINK') {
+      send('资源加载失败 ' + tag + ' ' + (e.target.src || e.target.href || ''));
     }
   }, true);
   document.addEventListener('DOMContentLoaded', function () {
@@ -56,25 +61,51 @@
       <div class="login-card">
         <div class="logo">
           <span class="disc"></span>
-          <h1>飞牛音乐<small>TV</small></h1>
+          <h1>咔一下子音乐<small>TV</small></h1>
         </div>
-        <div class="fld" data-f="base">
+        <div class="fld src-fld" data-f="src">
+          <label>数据源</label>
+          <div class="val src-row">
+            <span class="src-opt on" data-s="fnos">飞牛 NAS</span>
+            <span class="src-opt" data-s="docker">Docker</span>
+          </div>
+        </div>
+        <div class="fld fn-fld" data-f="base">
           <label>NAS 地址</label>
           <div class="val" id="v-base">按 OK 输入飞牛地址</div>
         </div>
-        <div class="fld" data-f="user">
+        <!-- 1.3.5：飞牛也能自己扫。扫到之后把地址直接填进上一行，
+             光标顺势落到「账号」，不用再手打 IP。 -->
+        <div class="fld fn-fld" data-f="scan">
+          <label>扫描局域网</label>
+          <div class="val" id="v-scan">按 OK 自动搜索</div>
+        </div>
+        <div class="fld fn-fld" data-f="user">
           <label>账号</label>
           <div class="val" id="v-user"></div>
         </div>
-        <div class="fld" data-f="pass">
+        <div class="fld fn-fld" data-f="pass">
           <label>密码</label>
           <div class="val" id="v-pass"></div>
+        </div>
+        <div class="fld fn-fld remember-fld" data-f="remember">
+          <label>记住密码</label>
+          <div class="val" id="v-remember">开</div>
+        </div>
+        <!-- 1.3.1：节点列表提到「扫描结果」上面。
+             原来「扫描结果」夹在「数据源」和节点之间，光标从数据源往下要跳过
+             一整行才落到第一台节点上 —— 看着就像「框子没跟着箭头走」。
+             现在视觉顺序 = 焦点顺序：数据源 → 各台节点 → 重新扫描 → 进入。 -->
+        <div class="docker-list" id="docker-list"></div>
+        <div class="fld docker-fld" data-f="docker">
+          <label>扫描结果</label>
+          <div class="val" id="v-docker">按 OK 自动搜索</div>
         </div>
         <div class="fld act" data-f="go">
           <div class="val" id="v-go">连接并登录</div>
         </div>
         <div class="err" id="login-err"></div>
-        <div class="login-tip">遥控器 ↑↓ 选行 ，OK 打开键盘 ，返回键 收起键盘</div>
+        <div class="login-tip" id="login-tip">遥控器 ↑↓ 选行 ，←→ 切数据源 ，OK 打开键盘 ，返回键 收起键盘</div>
       </div>
     </div>
   </section>
@@ -82,7 +113,8 @@
   <!-- ================= 播放 ================= -->
   <section id="p-player" class="page on">
     <header class="topbar">
-      <div class="brand"><span class="dot"></span>飞牛音乐<b>TV</b></div>
+      <div class="brand"><span class="dot"></span>咔一下子音乐<b>TV</b></div>
+      <div class="chip" id="src-chip">—</div>
       <div class="chip" id="state-chip">已连接</div>
       <div class="grow"></div>
       <div class="clock" id="clock">--:--</div>
@@ -92,7 +124,7 @@
       <div class="cover-col">
         <div class="punit" id="punit">
           <div class="pu-cap">
-            <span class="pu-brand">飞牛音乐</span>
+            <span class="pu-brand">咔一下子音乐</span>
             <span class="pu-led" id="pu-led"></span>
           </div>
           <div class="pu-screen">
@@ -183,6 +215,36 @@
     </footer>
   </section>
 
+  <!-- ================= 搜索：左键盘 / 右结果 ================= -->
+  <section id="p-search" class="page">
+    <header class="topbar">
+      <div class="brand"><span class="dot"></span>搜索</div>
+      <div class="s-box" id="s-box">
+        <span class="s-ph" id="s-ph">按字母搜索</span><span class="s-text" id="s-text"></span><i class="s-caret" id="s-caret"></i>
+      </div>
+      <div class="grow"></div>
+      <div class="s-modes" id="s-modes">
+        <span class="s-opt on" data-mode="title">歌曲名</span>
+        <span class="s-opt" data-mode="artist">歌手</span>
+      </div>
+    </header>
+    <div class="s-body">
+      <div class="s-left">
+        <div class="s-keys" id="s-keys"></div>
+      </div>
+      <div class="s-right">
+        <div class="s-res" id="s-res"></div>
+      </div>
+    </div>
+    <footer class="hintbar" id="hintbar-search">
+      <span><kbd>方向键</kbd>移动</span>
+      <span><kbd>OK</kbd>输入 / 播放</span>
+      <span><kbd>↑</kbd>（键盘第一行）切歌手 / 歌名</span>
+      <span><kbd>返回</kbd>回播放</span>
+      <span class="hint-right" id="s-count"></span>
+    </footer>
+  </section>
+
   <!-- ================= 设置 ================= -->
   <section id="p-menu" class="page">
     <header class="topbar">
@@ -214,6 +276,7 @@
 </div>
 
 <audio id="audio" preload="metadata"></audio>
+<script src="py-data.js"></script>
 <script src="tv.js"></script>
 </body>
 </html>

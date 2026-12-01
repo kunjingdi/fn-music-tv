@@ -3,6 +3,7 @@ package com.junze.fntv;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
@@ -73,6 +74,9 @@ public class MainActivity extends Activity {
         }
     };
     private boolean tipPinned = false;
+    /** 1.3.2：页面有没有回报过（probe 来过一次就算）。
+     *  用来判断「6 秒兜底」要不要上屏 —— 页面正常就别弹那块绿布。 */
+    private volatile boolean probeGot = false;
     private ToneGenerator tone;   // 按键音：遥控器没反馈很难盲操作
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -103,6 +107,11 @@ public class MainActivity extends Activity {
                     } else if ("key".equals(name)) {
                         final String k = arg;
                         runOnUiThread(new Runnable() { public void run() { key(k); } });
+                    } else if ("js".equals(name)) {
+                        // 1.2.4：局域网 /act 走这条。代码是 LocalServer 拼好的白名单调用，
+                        // 不接受外面传进来的任意脚本。
+                        final String code = arg;
+                        runOnUiThread(new Runnable() { public void run() { js(code); } });
                     } else if ("render".equals(name)) {
                         final String m = arg;
                         runOnUiThread(new Runnable() { public void run() { setRender(m); } });
@@ -140,7 +149,6 @@ public class MainActivity extends Activity {
                 }
                 @Override
                 public void onPageFinished(WebView v, String url) {
-                    if (tipPinned) return;
                     append("页面已加载完成");
                     // 页面脚本到底跑没跑，别靠猜：直接注入一句问它
                     try {
@@ -157,7 +165,7 @@ public class MainActivity extends Activity {
                 }
                 @Override
                 public void onReceivedError(WebView v, int code, String desc, String url) {
-                    append("加载出错 " + code + " " + desc);
+                    appendShow("加载出错 " + code + " " + desc);
                 }
             });
             web.setWebChromeClient(new WebChromeClient());
@@ -175,23 +183,41 @@ public class MainActivity extends Activity {
         // ============ 2) 原生诊断面板：最后加 = 盖在最上层 ============
         buildTip(root);
         root.addView(tip, tipParams());
-        status("飞牛音乐TV 1.0.8 · 原生层 OK",
-                "WebView " + chromeVer() + " · Android " + Build.VERSION.RELEASE
-                        + " · " + screenInfo() + "\n正在加载页面…", 0xFF39FF88);
+        // 1.3.2：启动信息只进日志，不再开机就往屏幕上糊一块绿布。
+        // 真黑屏时按「菜单」键就能拉出来，或者电脑上 curl 8646/log。
+        logNote("咔一下子音乐TV " + appVersion() + " · 原生层 OK · WebView " + chromeVer()
+                + " · Android " + Build.VERSION.RELEASE + " · " + screenInfo() + " · 正在加载页面…");
 
         if (web != null && server != null) {
             try {
                 web.loadUrl("http://127.0.0.1:" + server.getPort() + "/");
             } catch (Throwable t) {
-                append("加载失败：" + t);
+                appendShow("加载失败：" + t);
             }
         }
         Toast.makeText(this, "飞牛音乐 TV 启动中…", Toast.LENGTH_SHORT).show();
 
-        // 6 秒后如果页面还没报到，把能拿到的都补上去
+        // 6 秒后页面还没报到，才算真出事：这时候才把面板摆出来
         new android.os.Handler(getMainLooper()).postDelayed(new Runnable() {
-            public void run() { if (!tipPinned) append("6 秒仍未收到页面回报"); }
+            public void run() {
+                if (probeGot || tipPinned) return;
+                appendShow("6 秒仍未收到页面回报 · 按「菜单」键看自检 · 电脑上 curl 8646/log");
+            }
         }, 6000);
+    }
+
+
+    /** 版本号只认清单里的 versionName。
+     *  1.3.1：原来这里写死 "1.0.8"，页面里写死 "1.2.9"，打包脚本里又写一遍 ——
+     *  三处各写各的，装完用户看到「还是 1.2.9」根本分不清到底换没换。 */
+    String appVersion() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "?" : pi.versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 
     private void buildTip(FrameLayout root) {
@@ -211,6 +237,9 @@ public class MainActivity extends Activity {
         tipBody.setPadding(0, dp(8), 0, 0);
         tipBody.setLineSpacing(dp(3), 1f);
         tip.addView(tipBody);
+        // 1.3.2：建好后先藏起来。不然不调 status 的时候，
+        // 屏幕上会留一条 26dp 高的全黑透明空条压在界面顶部。
+        tip.setVisibility(View.GONE);
     }
 
     private FrameLayout.LayoutParams tipParams() {
@@ -226,7 +255,22 @@ public class MainActivity extends Activity {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    /* ================== 1.3.2：提示分流 ==================
+       以前启动时「页面已加载完成 / 探测 xxx / 页面 JS 已就绪 / 页面自检回报」
+       会挨个往屏幕上刷，那块绿色面板从启动一直盖到界面出来之后好几秒，
+       正常使用时等于每次开机都被糊一脸 —— 用户反馈「挺碍事的」。
+
+       现在分两路：
+         · logNote / append  —— 只进日志（curl 8646/log 能看），屏幕上一律不出现；
+         · appendShow / status —— 真出故障才摆到屏幕上（黑屏时这是唯一的证据）。
+       想看面板随时按遥控器「菜单」键，pinned 之后所有内容照样往上刷。
+       ====================================================== */
+    private void logNote(String line) {
+        try { LocalServer.logLine("[boot] " + line); } catch (Throwable t) {}
+    }
+
     private void status(String title, String body, int color) {
+        logNote(title + " · " + String.valueOf(body).replace('\n', ' '));
         if (tip == null) return;
         tipTitle.setText(title);
         tipTitle.setTextColor(color);
@@ -234,13 +278,48 @@ public class MainActivity extends Activity {
         tip.setVisibility(View.VISIBLE);
     }
 
-    /** 往诊断面板末尾追一行（保留历史，方便一眼看出卡在哪一步） */
+    /** 往诊断面板末尾追一行。默认只进日志；用户钉住面板才真的刷到屏幕上。 */
     private void append(String line) {
+        logNote(line);
+        if (!tipPinned) return;
+        appendToPanel(line);
+        autoHideTip();
+    }
+
+    /** 出故障才用的：不管用户按没按菜单键，都摆到屏幕上。 */
+    private void appendShow(String line) {
+        logNote(line);
+        appendToPanel(line);
+        autoHideTip();
+    }
+
+    private void appendToPanel(String line) {
         if (tipBody == null) return;
         String old = tipBody.getText() == null ? "" : tipBody.getText().toString();
         if (old.length() > 900) old = old.substring(old.length() - 700);
         tipBody.setText(old.length() == 0 ? line : old + "\n" + line);
         tip.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * 1.2.2 修：面板一旦被 append 叫出来，以前就再也不会自己收。
+     * 曲库一屏几十张封面，只要封面取不到就是几十条日志，
+     * 面板会被刷满并永久盖在界面上层，遥控器也关不掉。
+     * 现在统一给一个重排式的自动收起：每次追加都重置计时，最后一次之后 8 秒收。
+     */
+    private android.os.Handler tipHideHandler;
+    private Runnable tipHideTask;
+
+    private void autoHideTip() {
+        if (tip == null) return;
+        if (tipHideHandler == null) tipHideHandler = new android.os.Handler(getMainLooper());
+        if (tipHideTask != null) tipHideHandler.removeCallbacks(tipHideTask);
+        tipHideTask = new Runnable() {
+            public void run() {
+                if (!tipPinned && tip != null) tip.setVisibility(View.GONE);
+            }
+        };
+        tipHideHandler.postDelayed(tipHideTask, 8000);
     }
 
     private String chromeVer() {
@@ -266,6 +345,9 @@ public class MainActivity extends Activity {
     }
 
     private void note(String s) {
+        // 原生层说的话也进同一本日志（1.2.4）——以前只在内存里躺一行，
+        // 局域网 /log 拿不到，等于白记
+        try { LocalServer.logLine("[native] " + s); } catch (Throwable t) {}
         if (server != null) server.note("{\"native\":\"" + s.replace("\"", "'") + "\"}");
     }
 
@@ -387,7 +469,10 @@ public class MainActivity extends Activity {
                 tipPinned = !tipPinned;
                 if (tipPinned) {
                     tip.setVisibility(View.VISIBLE);
-                    js("window.TV && TV.diag && TV.diag()");
+                    // 1.3.2：原来这里是 TV.diag()，而 TV 上根本没有 diag 这个方法
+                    // （只有 key('diag')）—— 等于空调用，按菜单键只会看到残留的旧内容。
+                    // probe 改成静默之后这就是致命的，所以改调页面专门留的那个入口。
+                    js("window.__nativeProbe && window.__nativeProbe()");
                 } else {
                     tip.setVisibility(View.GONE);
                 }
@@ -493,35 +578,59 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String build() { return "fntv-1.0.8"; }
+        public String build() { return "fntv-" + appVersion(); }
 
-        /** 页面在早期抛的错 / 资源 404，全部直接贴到原生面板上 */
+        /* ── 偏好持久化 ──────────────────────────────────────────────
+           为什么不能只靠 localStorage：它按 origin（含端口）隔离，只要本机
+           服务换了端口，之前存的东西就读不到了（皮肤、主题、歌词字号全丢）。
+           端口已经改成固定 18080，但端口仍可能被别的应用占走，所以再存一份
+           到 SharedPreferences，页面启动时优先读这里。 */
         @JavascriptInterface
-        public void log(final String msg) {
-            runOnUiThread(new Runnable() {
-                public void run() { append(String.valueOf(msg)); }
-            });
+        public String getPref(String key) {
+            try {
+                return getSharedPreferences("fntv_app", MODE_PRIVATE).getString(key, "");
+            } catch (Throwable t) { return ""; }
+        }
+
+        @JavascriptInterface
+        public void setPref(String key, String val) {
+            try {
+                getSharedPreferences("fntv_app", MODE_PRIVATE)
+                        .edit().putString(key, val == null ? "" : val).apply();
+            } catch (Throwable t) { }
         }
 
         /**
-         * 页面把自检结果整段送上来。这里是黑屏排查的命门：
-         * 哪怕网页一个像素都没画出来，这段字也是原生控件画的，一定看得见。
+         * 页面早期的错误 / 资源 404。
+         * 1.2.2 起只进 Logcat，不再贴到屏幕上 ——
+         * 曲库几十张封面取不到时会疯狂刷屏，把整个界面盖住且不消失。
+         * 真要看现场，按遥控器「菜单」键拉自检面板（probe），那个是主动的、会自己收。
+         */
+        @JavascriptInterface
+        public void log(final String msg) {
+            android.util.Log.i("FnTV", String.valueOf(msg));
+            // 1.2.4：Logcat 只有插着线才看得到，电视上等于没有。
+            // 同一个线程上顺手写进那本可以 curl 的日志里。
+            try { LocalServer.logLine("[web] " + msg); } catch (Throwable t) {}
+        }
+
+        /**
+         * 页面把自检结果整段送上来。
+         * 1.3.2 起：默认只进日志，屏幕上一律不弹 —— 以前每次开机都糊一块绿色
+         * 「页面自检回报（x.x.x）」盖在界面上，正常用是被它挡着。
+         * 按遥控器「菜单」键钉住面板（tipPinned）时才照旧刷到屏幕上；
+         * 黑屏时那个面板是原生控件画的，一定看得见，兜底能力没丢。
          */
         @JavascriptInterface
         public void probe(final String json) {
+            probeGot = true;
+            final String text = fmtJson(json);
+            // 先落日志：不管屏幕上弹不弹，电脑上 curl 8646/log 都能拿到全量
+            try { LocalServer.logLine("[probe] " + text.replace('\n', ' ')); } catch (Throwable t) {}
             runOnUiThread(new Runnable() {
                 public void run() {
-                    if (tipPinned) {   // 用户按过菜单键要一直看，就别收
-                        status("页面自检回报（1.0.8）", fmtJson(json), 0xFF39FF88);
-                        return;
-                    }
-                    status("页面自检回报（1.0.8）", fmtJson(json), 0xFF39FF88);
-                    // 6 秒后自己收：界面要是能画出来，别让这块黑布挡着
-                    new android.os.Handler(getMainLooper()).postDelayed(new Runnable() {
-                        public void run() {
-                            if (!tipPinned && tip != null) tip.setVisibility(View.GONE);
-                        }
-                    }, 6000);
+                    if (!tipPinned) return;   // 没钉住 = 用户没要，别挡着
+                    status("页面自检回报（" + appVersion() + "）", text, 0xFF39FF88);
                 }
             });
         }
@@ -529,16 +638,12 @@ public class MainActivity extends Activity {
         /** 页面 JS 跑起来了 */
         @JavascriptInterface
         public void ready() {
+            logNote("页面 JS 已就绪");
             runOnUiThread(new Runnable() {
                 public void run() {
-                    if (tipPinned) return;
-                    append("页面 JS 已就绪");
-                    // 界面正常的话不该老挡着，10 秒自己收；要看就按菜单键
-                    new android.os.Handler(getMainLooper()).postDelayed(new Runnable() {
-                        public void run() {
-                            if (!tipPinned && tip != null) tip.setVisibility(View.GONE);
-                        }
-                    }, 10000);
+                    if (!tipPinned) return;
+                    appendToPanel("页面 JS 已就绪");
+                    autoHideTip();
                 }
             });
         }
